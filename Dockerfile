@@ -8,14 +8,32 @@ ENV PNPM_HOME=/pnpm \
 RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
 WORKDIR /app
 
+# ---------- prod-deps ----------
+# Собирается под архитектуру образа: sharp и resvg тянут нативные бинарники.
+FROM base AS prod-deps
+COPY package.json pnpm-lock.yaml .npmrc ./
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm install --frozen-lockfile --prod --ignore-scripts
+
+# ---------- build-base ----------
+# Сайт собираем на архитектуре раннера, без эмуляции: под QEMU Chromium падает
+# на схемах Mermaid, и статьи уезжают без текста. dist от архитектуры не
+# зависит, поэтому amd64- и arm64-образы получают одну и ту же сборку.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build-base
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH \
+    CI=true
+RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
+WORKDIR /app
+
 # ---------- deps (cached by lockfile) ----------
-FROM base AS deps
+FROM build-base AS deps
 COPY package.json pnpm-lock.yaml .npmrc ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile
 
 # ---------- builder ----------
-FROM base AS builder
+FROM build-base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json pnpm-lock.yaml .npmrc ./
 # Playwright (для rehype-mermaid) тянет headless chromium на этапе билда.
@@ -29,9 +47,6 @@ ENV SITE_URL=$SITE_URL
 COPY . .
 ENV NODE_ENV=production
 RUN pnpm build
-# Отделяем прод-зависимости
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # ---------- runner ----------
 FROM node:24-bookworm-slim AS runner
@@ -49,7 +64,7 @@ ENV NODE_ENV=production \
 RUN groupadd -r astro && useradd -r -g astro astro
 
 COPY --from=builder --chown=astro:astro /app/dist ./dist
-COPY --from=builder --chown=astro:astro /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=astro:astro /app/node_modules ./node_modules
 COPY --from=builder --chown=astro:astro /app/package.json ./package.json
 COPY --from=builder --chown=astro:astro /app/drizzle ./drizzle
 COPY --from=builder --chown=astro:astro /app/scripts/migrate-prod.mjs ./scripts/migrate-prod.mjs
