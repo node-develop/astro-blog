@@ -18,7 +18,7 @@
     "blog:digest": "node --import tsx scripts/blog-workflow.ts digest",
     "start": "astro dev",
     "prebuild": "rm -f public/pagefind",
-    "build": "astro build --force && pnpm pagefind:rebuild",
+    "build": "astro build --force && tsx scripts/verify-post-bodies.ts && pnpm pagefind:rebuild",
     "pagefind:rebuild": "pagefind --site dist/client --output-subdir pagefind",
     "preview": "astro preview",
     "astro": "astro",

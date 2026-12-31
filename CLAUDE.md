@@ -54,7 +54,7 @@ astro-blog/
 ## Команды
 
 - `pnpm dev` — dev-сервер на http://localhost:4321
-- `pnpm build` — продакшн-билд в `dist/`
+- `pnpm build` — продакшн-билд в `dist/`; падает, если хоть одна статья собралась без текста (`scripts/verify-post-bodies.ts`)
 - `pnpm preview` — локальный просмотр билда
 - `pnpm typecheck` — `astro sync && astro check && tsc --noEmit`
 - `pnpm lint` — eslint + prettier
@@ -196,6 +196,7 @@ Plan: `docs/specs/plans/2026-05-09-home-page-admin-editor.md`
 - **Runtime env (обязательные в проде):** `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (или `SITE_URL` как fallback — `src/lib/auth.ts` падает без одного из них). Остальное — см. `.env.example`; canonical/sitemap/RSS берут `CANONICAL_ORIGIN` из `src/lib/seo/url-policy.ts`, а не env.
 - **Uploads:** образ ставит `UPLOADS_DIR=/app/dist/client/uploads` — единственный путь, который и записываем, и раздаёт node-адаптер. В Dokploy на него нужен persistent volume, иначе файлы из `/admin/media` пропадают при редеплое. Runbook: `docs/runbooks/dokploy-uploads-volume.md`.
 - **Одна реплика.** `docker-entrypoint.sh` при старте гоняет миграции (`scripts/migrate-prod.mjs`) и backfill (`scripts/backfill-prod.mjs`) без блокировки; два контейнера, стартующие одновременно, будут гонять их параллельно. Не масштабировать горизонтально без вынесения миграций в отдельный шаг. Ошибка миграции/backfill — fail-loud, контейнер не стартует.
+- **Две архитектуры, одна сборка.** Образ выходит под amd64 и arm64, но `dist` собирается один раз на архитектуре раннера (`--platform=$BUILDPLATFORM`), под эмуляцией ставятся только прод-зависимости. Не переносить `pnpm build` под QEMU: Chromium там падает на Mermaid.
 - **Healthcheck:** `GET /api/version` (Dockerfile `HEALTHCHECK`); `GIT_SHA` и `BUILT_AT` прокидываются build-args. Если `CONTENT_WORKER_SECRET` задан, роут отвечает 503 после 180 с без тика воркера публикаций (`src/lib/content-api/heartbeat.ts`); секрет короче 32 байт роняет старт контейнера.
 - **Известный пробел в миграциях:** `drizzle/meta/0002_snapshot.json` отсутствует, хотя `_journal.json` содержит idx 2. Из-за этого `pnpm db:generate` может выдать ложный diff. Лечится регенерацией снапшота на машине с БД: `pnpm exec drizzle-kit check`, затем `pnpm db:generate` и ревью сгенерированного SQL (никаких DROP без явного согласия). Не «чинить» руками, копируя соседний snapshot.
 
